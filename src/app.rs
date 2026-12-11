@@ -1,4 +1,4 @@
-use cgmath::{Deg, Matrix4, Point3, Vector3};
+use cgmath::{Deg, Matrix4, Point3, Vector3, InnerSpace};
 use std::path::PathBuf;
 
 pub struct OrbitCamera {
@@ -25,10 +25,22 @@ impl OrbitCamera {
             zfar: 500.0,
         }
     }
-
-    pub fn rotate(&mut self, dx: f32, dy: f32) {
+            pub fn rotate(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * 0.01;
         self.pitch = (self.pitch + dy * 0.01).clamp(-1.5, 1.5);
+    }
+
+    // FUNGSI BARU UNTUK GESER KAMERA (PAN)
+        pub fn pan(&mut self, dx: f32, dy: f32) {
+        let forward = (self.target - self.eye()).normalize();
+        let right = forward.cross(Vector3::unit_y()).normalize();
+        let up = right.cross(forward).normalize();
+        
+        let pan_speed = self.distance * 0.0015; 
+        
+        // Kita balik arah pergeserannya di sini
+        self.target -= right * (dx * pan_speed);
+        self.target += up * (dy * pan_speed);
     }
 
     pub fn zoom(&mut self, delta: f32) {
@@ -51,9 +63,17 @@ impl OrbitCamera {
     }
 }
 
+// ENUM BARU UNTUK NGECEK LAGI MAU ORBIT ATAU PAN
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum DragMode {
+    None,
+    Orbit,
+    Pan,
+}
+
 pub struct AppState {
     pub camera: OrbitCamera,
-    pub mouse_down: bool,
+    pub drag_mode: DragMode,
     pub last_mouse: (f64, f64),
     pub model_path: Option<PathBuf>,
 }
@@ -62,7 +82,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             camera: OrbitCamera::new(),
-            mouse_down: false,
+            drag_mode: DragMode::None,
             last_mouse: (0.0, 0.0),
             model_path: None,
         }

@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
+use cgmath::SquareMatrix;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
+use egui_wgpu::ScreenDescriptor;
 
 use crate::app::AppState;
 use crate::obj_loader::{MaterialData, MeshData, Vertex};
@@ -12,10 +14,9 @@ struct CameraUniform {
     view_proj: [[f32; 4]; 4],
 }
 
-struct GpuMaterial {
-    #[allow(dead_code)]
-    name: String,
-    bind_group: wgpu::BindGroup,
+pub struct GpuMaterial {
+    pub name: String,
+    pub bind_group: wgpu::BindGroup,
 }
 
 struct GpuMesh {
@@ -30,6 +31,7 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    egui_renderer: egui_wgpu::Renderer,
 
     pipeline: wgpu::RenderPipeline,
 
@@ -37,8 +39,8 @@ pub struct Renderer {
     camera_bind_group: wgpu::BindGroup,
     material_bgl: wgpu::BindGroupLayout,
 
-    meshes: Vec<GpuMesh>,
-    materials: Vec<GpuMaterial>,
+    pub meshes: Vec<GpuMesh>,
+    pub materials: Vec<GpuMaterial>,
 
     depth_view: wgpu::TextureView,
     #[allow(dead_code)]
@@ -92,6 +94,8 @@ impl Renderer {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
+
+        let egui_renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
 
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera"),
@@ -162,7 +166,7 @@ impl Renderer {
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_main"),
+                entry_point: "vs_main",
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -176,7 +180,7 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: "fs_main",
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState::REPLACE),
@@ -186,7 +190,6 @@ impl Renderer {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                // Dua sisi supaya OBJ tidak "bolong" kalau winding-nya tidak konsisten
                 cull_mode: None,
                 ..Default::default()
             },
@@ -209,6 +212,7 @@ impl Renderer {
             device,
             queue,
             config,
+            egui_renderer,
             pipeline,
             camera_buffer,
             camera_bind_group,
@@ -320,7 +324,35 @@ impl Renderer {
         }
     }
 
-    pub fn render(&mut self, state: &AppState) -> Result<(), wgpu::SurfaceError> {
+    pub fn update_single_texture(&mut self, material_index: usize, path: &Path) {
+        if let Ok((view, sampler)) = load_texture(&self.device, &self.queue, path) {
+            if let Some(mat) = self.materials.get_mut(material_index) {
+                mat.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("material_bg"),
+                    layout: &self.material_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&sampler),
+                        },
+                    ],
+                });
+                log::info!("Updated texture for material index {}", material_index);
+            }
+        }
+    }
+
+    pub fn render(
+        &mut self, 
+        state: &AppState,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        textures_delta: egui::TexturesDelta,
+        egui_ctx: &egui::Context,
+    ) -> Result<(), wgpu::SurfaceError> {
         let uniform = CameraUniform {
             view_proj: state.camera.view_proj().into(),
         };
@@ -331,6 +363,8 @@ impl Renderer {
         let view = output.texture.create_view(&Default::default());
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        
+        // 1. RENDER 3D
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_pass"),
@@ -339,10 +373,7 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.05,
-                            g: 0.06,
-                            b: 0.08,
-                            a: 1.0,
+                            r: 0.05, g: 0.06, b: 0.08, a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -370,6 +401,44 @@ impl Renderer {
                     pass.draw_indexed(0..mesh.num_indices, 0, 0..1);
                 }
             }
+        }
+
+        // 2. PERSIAPAN EGUI
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: egui_ctx.pixels_per_point(),
+        };
+
+        for (id, image_delta) in &textures_delta.set {
+            self.egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+        }
+
+        let paint_jobs = egui_ctx.tessellate(shapes, egui_ctx.pixels_per_point());
+        self.egui_renderer.update_buffers(&self.device, &self.queue, &mut encoder, &paint_jobs, &screen_descriptor);
+
+        // 3. RENDER EGUI
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            let mut pass_static = pass.forget_lifetime();
+            self.egui_renderer.render(&mut pass_static, &paint_jobs, &screen_descriptor);
+        }
+
+        for id in &textures_delta.free {
+            self.egui_renderer.free_texture(id);
         }
 
         self.queue.submit(Some(encoder.finish()));

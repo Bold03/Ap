@@ -25,20 +25,19 @@ impl OrbitCamera {
             zfar: 500.0,
         }
     }
-            pub fn rotate(&mut self, dx: f32, dy: f32) {
+
+    pub fn rotate(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * 0.01;
         self.pitch = (self.pitch + dy * 0.01).clamp(-1.5, 1.5);
     }
 
-    // FUNGSI BARU UNTUK GESER KAMERA (PAN)
-        pub fn pan(&mut self, dx: f32, dy: f32) {
+    pub fn pan(&mut self, dx: f32, dy: f32) {
         let forward = (self.target - self.eye()).normalize();
         let right = forward.cross(Vector3::unit_y()).normalize();
         let up = right.cross(forward).normalize();
         
         let pan_speed = self.distance * 0.0015; 
         
-        // Kita balik arah pergeserannya di sini
         self.target -= right * (dx * pan_speed);
         self.target += up * (dy * pan_speed);
     }
@@ -63,7 +62,6 @@ impl OrbitCamera {
     }
 }
 
-// ENUM BARU UNTUK NGECEK LAGI MAU ORBIT ATAU PAN
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum DragMode {
     None,
@@ -76,6 +74,7 @@ pub struct AppState {
     pub drag_mode: DragMode,
     pub last_mouse: (f64, f64),
     pub model_path: Option<PathBuf>,
+    pub selected_material: Option<usize>, // <--- TAMBAHAN UNTUK DRAG & DROP
 }
 
 impl AppState {
@@ -85,6 +84,7 @@ impl AppState {
             drag_mode: DragMode::None,
             last_mouse: (0.0, 0.0),
             model_path: None,
+            selected_material: None,
         }
     }
 }

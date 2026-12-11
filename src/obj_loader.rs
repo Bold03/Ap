@@ -17,6 +17,7 @@ pub struct MeshData {
 pub struct MaterialData {
     pub name: String,
     pub diffuse_path: Option<PathBuf>,
+    pub normal_path: Option<PathBuf>, // <--- BARU
 }
 
 pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String> {
@@ -38,15 +39,17 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
         for m in mats {
             let diffuse = m.diffuse_texture.as_ref().map(|p| {
                 let candidate = base_dir.join(p);
-                if candidate.exists() {
-                    candidate
-                } else {
-                    PathBuf::from(p)
-                }
+                if candidate.exists() { candidate } else { PathBuf::from(p) }
             });
+            let normal = m.normal_texture.as_ref().map(|p| {
+                let candidate = base_dir.join(p);
+                if candidate.exists() { candidate } else { PathBuf::from(p) }
+            });
+
             material_datas.push(MaterialData {
                 name: m.name,
                 diffuse_path: diffuse,
+                normal_path: normal,
             });
         }
     }
@@ -54,6 +57,7 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
         material_datas.push(MaterialData {
             name: "default".into(),
             diffuse_path: None,
+            normal_path: None,
         });
     }
 
@@ -61,9 +65,7 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
     for model in models {
         let m = &model.mesh;
         let vcount = m.positions.len() / 3;
-        if vcount == 0 || m.indices.is_empty() {
-            continue;
-        }
+        if vcount == 0 || m.indices.is_empty() { continue; }
 
         let has_normals = m.normals.len() == vcount * 3;
         let has_uvs = m.texcoords.len() == vcount * 2;
@@ -72,16 +74,8 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
         for i in 0..vcount {
             vertices.push(Vertex {
                 position: [m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]],
-                normal: if has_normals {
-                    [m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]]
-                } else {
-                    [0.0, 1.0, 0.0]
-                },
-                uv: if has_uvs {
-                    [m.texcoords[i * 2], m.texcoords[i * 2 + 1]]
-                } else {
-                    [0.0, 0.0]
-                },
+                normal: if has_normals { [m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]] } else { [0.0, 1.0, 0.0] },
+                uv: if has_uvs { [m.texcoords[i * 2], m.texcoords[i * 2 + 1]] } else { [0.0, 0.0] },
             });
         }
 

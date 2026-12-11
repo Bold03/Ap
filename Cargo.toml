@@ -8,7 +8,7 @@ rust-version = "1.75"
 wgpu = "22"
 winit = "0.30"
 tobj = "4.0"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] } # <--- Tambah "hdr"
 bytemuck = { version = "1", features = ["derive"] }
 cgmath = "0.18"
 pollster = "0.3"

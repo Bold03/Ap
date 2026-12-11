@@ -37,7 +37,7 @@ struct App {
     state: AppState,
     egui_ctx: egui::Context,
     egui_state: Option<EguiState>,
-    active_slot: usize, // 0=Base, 1=Normal, 2=Roughness, 3=AO
+    active_slot: usize,
 }
 
 impl App {
@@ -85,9 +85,13 @@ impl ApplicationHandler for App {
                     }
                     Err(e) => log::error!("Failed to load OBJ: {e}"),
                 }
-            } else if ["png", "jpg", "jpeg", "tga", "bmp"].contains(&ext.as_str()) {
+            } else if ["png", "jpg", "jpeg", "tga", "bmp", "hdr"].contains(&ext.as_str()) {
                 if let Some(mat_idx) = self.state.selected_material {
+                    // Kalau ada material yang dipilih, masukin ke Slot
                     renderer.update_texture_slot(mat_idx, self.active_slot, path);
+                } else {
+                    // Kalau nggak ada material yang dipilih, jadikan Environment Map
+                    renderer.load_environment(path);
                 }
             }
             return;
@@ -155,6 +159,7 @@ impl ApplicationHandler for App {
                 let mut current_slot = self.active_slot;
                 let mut save_requested = false;
                 let mut load_requested = false;
+                let mut load_env_requested = false;
 
                 let full_output = self.egui_ctx.run(raw_input, |ctx| {
                     egui::SidePanel::left("panel").show(ctx, |ui| {
@@ -163,6 +168,9 @@ impl ApplicationHandler for App {
                             if ui.button("💾 Save").clicked() { save_requested = true; }
                             if ui.button("📂 Load").clicked() { load_requested = true; }
                         });
+                        
+                        if ui.button("🌄 Load Environment Map").clicked() { load_env_requested = true; }
+                        ui.label("(Atau Drag & Drop gambar tanpa memilih material)");
                         ui.separator();
                         
                         ui.heading("Material List");
@@ -200,6 +208,12 @@ impl ApplicationHandler for App {
                 if let Some(mat_idx) = changed_texture {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).pick_file() {
                         renderer.update_texture_slot(mat_idx, self.active_slot, &path);
+                    }
+                }
+
+                if load_env_requested {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "hdr"]).pick_file() {
+                        renderer.load_environment(&path);
                     }
                 }
 

@@ -52,7 +52,8 @@ pub struct Renderer {
     grid_vertex_count: u32,
 
     camera_buffer: wgpu::Buffer,
-    camera_bind_group: wgpu::BindGroup,
+    camera_bgl: wgpu::BindGroupLayout,
+    camera_bind_group: wgpu::BindGroup, // Ini sekarang berisi Camera + EnvMap
     material_bgl: wgpu::BindGroupLayout,
 
     pub meshes: Vec<GpuMesh>,
@@ -117,30 +118,34 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        // Group 0 sekarang isinya Camera + Env Map (Tekstur & Sampler)
         let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
 
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera_bg"),
-            layout: &camera_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            }],
-        });
+        let (def_env_view, def_env_sampler) = default_env_texture(&device, &queue);
+        let camera_bind_group = create_camera_bg(&device, &camera_bgl, &camera_buffer, &def_env_view, &def_env_sampler);
 
-        // Layout Baru: 4 Textures + 1 Sampler (binding 4)
         let material_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material_bgl"),
             entries: &[
@@ -153,24 +158,19 @@ impl Renderer {
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            label: Some("shader"), source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("pipeline_layout"),
-            bind_group_layouts: &[&camera_bgl, &material_bgl],
-            push_constant_ranges: &[],
+            label: Some("pipeline_layout"), bind_group_layouts: &[&camera_bgl, &material_bgl], push_constant_ranges: &[],
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("pipeline"),
-            layout: Some(&pipeline_layout),
+            label: Some("pipeline"), layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader, entry_point: "vs_main",
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
+                    array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[
                         wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 },
                         wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x3 },
@@ -192,10 +192,8 @@ impl Renderer {
             multisample: wgpu::MultisampleState::default(), multiview: None, cache: None,
         });
 
-        // Grid Pipeline Setup
         let grid_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("grid_pipeline_layout"),
-            bind_group_layouts: &[&camera_bgl], push_constant_ranges: &[],
+            label: Some("grid_pipeline_layout"), bind_group_layouts: &[&camera_bgl], push_constant_ranges: &[],
         });
 
         let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -203,8 +201,7 @@ impl Renderer {
             vertex: wgpu::VertexState {
                 module: &shader, entry_point: "vs_grid",
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<GridVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
+                    array_stride: std::mem::size_of::<GridVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[
                         wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 },
                         wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x4 },
@@ -247,7 +244,7 @@ impl Renderer {
         Self {
             surface, device, queue, config, egui_renderer, pipeline, 
             grid_pipeline, grid_vertex_buffer, grid_vertex_count,
-            camera_buffer, camera_bind_group, material_bgl,
+            camera_buffer, camera_bgl, camera_bind_group, material_bgl,
             meshes: Vec::new(), materials: Vec::new(),
             depth_texture, depth_view,
         }
@@ -261,6 +258,15 @@ impl Renderer {
         let (t, v) = create_depth(&self.device, self.config.width, self.config.height);
         self.depth_texture = t;
         self.depth_view = v;
+    }
+
+    pub fn load_environment(&mut self, path: &Path) {
+        if let Ok((view, sampler)) = load_texture(&self.device, &self.queue, path, false) { // false = pakai SRGB
+            self.camera_bind_group = create_camera_bg(&self.device, &self.camera_bgl, &self.camera_buffer, &view, &sampler);
+            log::info!("Environment map updated with {:?}", path);
+        } else {
+            log::error!("Failed to load environment map");
+        }
     }
 
     pub fn load_model(&mut self, meshes: &[MeshData], materials: &[MaterialData]) {
@@ -317,8 +323,6 @@ impl Renderer {
         let is_normal = slot == 1;
         if let Ok((new_view, new_sampler)) = load_texture(&self.device, &self.queue, path, is_normal) {
             if let Some(mat) = self.materials.get_mut(material_index) {
-                
-                // Kita rakit semua view berdasarkan slot yang mau diganti
                 let (base_view, normal_view, rough_view, ao_view) = match slot {
                     0 => {
                         let (n, _) = match &mat.normal_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)), _ => flat_normal_texture(&self.device, &self.queue) };
@@ -410,7 +414,7 @@ impl Renderer {
             });
 
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]); // Camera + EnvMap
             for mesh in &self.meshes {
                 if let Some(mat) = self.materials.get(mesh.material_index) {
                     pass.set_bind_group(1, &mat.bind_group, &[]);
@@ -452,6 +456,20 @@ impl Renderer {
     }
 }
 
+// Fungsi helper untuk bikin bind group baru (Camera + EnvMap)
+fn create_camera_bg(
+    device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buf: &wgpu::Buffer, env_view: &wgpu::TextureView, env_sampler: &wgpu::Sampler
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("camera_bg"), layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(env_view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(env_sampler) },
+        ],
+    })
+}
+
 fn create_depth(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("depth"), size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
@@ -483,7 +501,8 @@ fn load_texture(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, is_norm
     let view = tex.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::FilterMode::Linear,
-        address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default()
+        address_mode_u: wgpu::AddressMode::ClampToEdge, // Penting untuk Env Map biar ga ada garis sambung
+        address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
     });
     Ok((view, sampler))
 }
@@ -518,6 +537,10 @@ fn default_roughness_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgp
 }
 
 fn default_ao_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
-    // Putih artinya tidak ada bayangan (AO = 1.0)
     make_1x1_texture(device, queue, [255, 255, 255, 255], false)
+}
+
+fn default_env_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
+    // Abu-abu terang sebagai default env map
+    make_1x1_texture(device, queue, [200, 200, 200, 255], false)
 }

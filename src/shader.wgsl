@@ -1,3 +1,5 @@
+const PI: f32 = 3.14159265359;
+
 struct Camera {
     view_proj: mat4x4<f32>,
     camera_pos: vec3<f32>,
@@ -7,14 +9,17 @@ struct Camera {
 @group(0) @binding(0)
 var<uniform> camera: Camera;
 
-// Group 1: Material Textures (Sekarang ada 4)
+// Group 0 (Baru): Environment Map
+@group(0) @binding(1) var t_env: texture_2d<f32>;
+@group(0) @binding(2) var s_env: sampler;
+
+// Group 1: Material Textures
 @group(1) @binding(0) var t_base: texture_2d<f32>;
 @group(1) @binding(1) var t_normal: texture_2d<f32>;
 @group(1) @binding(2) var t_roughness: texture_2d<f32>;
 @group(1) @binding(3) var t_ao: texture_2d<f32>;
 @group(1) @binding(4) var s_sampler: sampler;
 
-// --- MODEL SHADER ---
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -51,6 +56,13 @@ fn get_tbn(N: vec3<f32>, p: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(T * invmax, B * invmax, N);
 }
 
+// Fungsi untuk memetakan arah 3D ke gambar panorama (Equirectangular)
+fn dir_to_uv(dir: vec3<f32>) -> vec2<f32> {
+    let u = atan2(dir.z, dir.x) / (2.0 * PI) + 0.5;
+    let v = acos(clamp(dir.y, -1.0, 1.0)) / PI;
+    return vec2<f32>(u, v);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let N_geom = normalize(in.normal);
@@ -60,23 +72,37 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let N = normalize(TBN * (normal_sample * 2.0 - 1.0));
 
     let roughness = textureSample(t_roughness, s_sampler, in.uv).r;
-    let ao = textureSample(t_ao, s_sampler, in.uv).r; // Sample AO
+    let ao = textureSample(t_ao, s_sampler, in.uv).r;
     
-    let L = normalize(vec3<f32>(0.5, 1.0, 0.3));
     let V = normalize(camera.camera_pos - in.world_pos);
-    let H = normalize(L + V);
-
-    let albedo = textureSample(t_base, s_sampler, in.uv).rgb;
     
-    // Ambient Occlusion menggelapkan cahaya ambient & diffuse
-    let ambient = 0.15 * ao;
+    // 1. AMBIENT LIGHT DARI ENVIRONMENT
+    // Kita ambil warna langit berdasarkan arah normal permukaan
+    let ambient_uv = dir_to_uv(N);
+    let env_ambient = textureSample(t_env, s_env, ambient_uv).rgb;
+    
+    // Kalau gambar langit terang, ambient-nya terang. AO tetap menggelapkan sudut.
+    let ambient = env_ambient * 0.3 * ao;
+
+    // Arah Matahari tetap kita pertahankan buat bayangan utama (Directional)
+    let L = normalize(vec3<f32>(0.5, 1.0, 0.3));
+    let H = normalize(L + V);
     let NdotL = max(dot(N, L), 0.0) * ao;
 
+    let albedo = textureSample(t_base, s_sampler, in.uv).rgb;
+
+    // 2. REFLECTION (PANTULAN) DARI ENVIRONMENT
+    let R = reflect(-V, N);
+    let refl_uv = dir_to_uv(R);
+    let env_refl = textureSample(t_env, s_env, refl_uv).rgb;
+
+    // Kekuatan pantulan tergantung Roughness (kasar = buram, halus = cermin)
     let shininess = mix(128.0, 2.0, roughness);
-    let specular_strength = (1.0 - roughness) * 0.8;
+    let specular_strength = (1.0 - roughness) * 1.5; // Naikkan dikit biar nendang
     let NdotH = max(dot(N, H), 0.0);
-    // Specular biasanya tidak terlalu terpengaruh AO, biarkan tetap
-    let specular = vec3<f32>(1.0, 1.0, 1.0) * specular_strength * pow(NdotH, shininess);
+    
+    // Campur warna pantulan dengan specular highlight
+    let specular = env_refl * specular_strength * pow(NdotH, shininess) + env_refl * specular_strength * 0.2;
 
     let final_color = (albedo * (ambient + NdotL)) + specular;
     return vec4<f32>(final_color, 1.0);

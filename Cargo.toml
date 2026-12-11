@@ -1,0 +1,23 @@
+[package]
+name = "obj-face-texturer"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+[dependencies]
+wgpu = "22"
+winit = "0.30"
+tobj = { version = "4.0", features = ["obj"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+bytemuck = { version = "1", features = ["derive"] }
+cgmath = "0.18"
+pollster = "0.3"
+rfd = "0.15"
+env_logger = "0.11"
+log = "0.4"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

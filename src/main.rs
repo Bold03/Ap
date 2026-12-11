@@ -22,6 +22,7 @@ struct MaterialDataJson {
     base: Option<String>,
     normal: Option<String>,
     roughness: Option<String>,
+    ao: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -36,7 +37,7 @@ struct App {
     state: AppState,
     egui_ctx: egui::Context,
     egui_state: Option<EguiState>,
-    active_slot: usize, // 0=Base, 1=Normal, 2=Roughness
+    active_slot: usize, // 0=Base, 1=Normal, 2=Roughness, 3=AO
 }
 
 impl App {
@@ -73,7 +74,6 @@ impl ApplicationHandler for App {
         let Some(window) = self.window.clone() else { return };
         let Some(renderer) = self.renderer.as_mut() else { return };
 
-        // TANGKAP DRAG & DROP SEBELUM DIBAJAK EGUI
         if let WindowEvent::DroppedFile(ref path) = event {
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
             if ext == "obj" {
@@ -156,7 +156,6 @@ impl ApplicationHandler for App {
                 let mut save_requested = false;
                 let mut load_requested = false;
 
-                // --- UI PANEL ---
                 let full_output = self.egui_ctx.run(raw_input, |ctx| {
                     egui::SidePanel::left("panel").show(ctx, |ui| {
                         ui.heading("Project");
@@ -179,15 +178,14 @@ impl ApplicationHandler for App {
                         ui.heading("Texture Slot");
                         ui.label("Pilih slot, lalu Drag & Drop gambar:");
                         ui.horizontal(|ui| {
-                            if ui.selectable_label(current_slot == 0, "Base Color").clicked() { current_slot = 0; }
-                            if ui.selectable_label(current_slot == 1, "Normal Map").clicked() { current_slot = 1; }
-                            if ui.selectable_label(current_slot == 2, "Roughness").clicked() { current_slot = 2; }
+                            if ui.selectable_label(current_slot == 0, "Base").clicked() { current_slot = 0; }
+                            if ui.selectable_label(current_slot == 1, "Normal").clicked() { current_slot = 1; }
+                            if ui.selectable_label(current_slot == 2, "Rough").clicked() { current_slot = 2; }
+                            if ui.selectable_label(current_slot == 3, "AO").clicked() { current_slot = 3; }
                         });
                         
                         if ui.button("Pilih File Manual").clicked() {
-                            if current_selection.is_some() {
-                                changed_texture = Some(current_selection.unwrap());
-                            }
+                            if current_selection.is_some() { changed_texture = Some(current_selection.unwrap()); }
                         }
                     });
                 });
@@ -205,32 +203,25 @@ impl ApplicationHandler for App {
                     }
                 }
 
-                // --- SAVE ---
                 if save_requested {
                     if let Some(obj_path) = &self.state.model_path {
                         if let Some(json_path) = rfd::FileDialog::new().add_filter("Project", &["json"]).save_file() {
                             let paths = renderer.get_texture_paths();
-                            let materials_json: Vec<MaterialDataJson> = paths.iter().map(|(b, n, r)| {
+                            let materials_json: Vec<MaterialDataJson> = paths.iter().map(|(b, n, r, a)| {
                                 MaterialDataJson {
                                     base: b.as_ref().map(|p| p.to_string_lossy().to_string()),
                                     normal: n.as_ref().map(|p| p.to_string_lossy().to_string()),
                                     roughness: r.as_ref().map(|p| p.to_string_lossy().to_string()),
+                                    ao: a.as_ref().map(|p| p.to_string_lossy().to_string()),
                                 }
                             }).collect();
 
-                            let data = ProjectData {
-                                obj_path: obj_path.to_string_lossy().to_string(),
-                                materials: materials_json,
-                            };
-
-                            if let Ok(json) = serde_json::to_string_pretty(&data) {
-                                let _ = std::fs::write(&json_path, json);
-                            }
+                            let data = ProjectData { obj_path: obj_path.to_string_lossy().to_string(), materials: materials_json };
+                            if let Ok(json) = serde_json::to_string_pretty(&data) { let _ = std::fs::write(&json_path, json); }
                         }
                     }
                 }
 
-                // --- LOAD ---
                 if load_requested {
                     if let Some(json_path) = rfd::FileDialog::new().add_filter("Project", &["json"]).pick_file() {
                         if let Ok(content) = std::fs::read_to_string(&json_path) {
@@ -239,11 +230,12 @@ impl ApplicationHandler for App {
                                     renderer.load_model(&meshes, &materials);
                                     self.state.model_path = Some(std::path::PathBuf::from(&data.obj_path));
                                     
-                                    let paths: Vec<(Option<std::path::PathBuf>, Option<std::path::PathBuf>, Option<std::path::PathBuf>)> = data.materials.iter().map(|m| {
+                                    let paths: Vec<(Option<std::path::PathBuf>, Option<std::path::PathBuf>, Option<std::path::PathBuf>, Option<std::path::PathBuf>)> = data.materials.iter().map(|m| {
                                         (
                                             m.base.as_ref().map(std::path::PathBuf::from),
                                             m.normal.as_ref().map(std::path::PathBuf::from),
-                                            m.roughness.as_ref().map(std::path::PathBuf::from)
+                                            m.roughness.as_ref().map(std::path::PathBuf::from),
+                                            m.ao.as_ref().map(std::path::PathBuf::from)
                                         )
                                     }).collect();
                                     

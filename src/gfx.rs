@@ -29,6 +29,7 @@ pub struct GpuMaterial {
     pub base_color_path: Option<PathBuf>,
     pub normal_path: Option<PathBuf>,
     pub roughness_path: Option<PathBuf>,
+    pub ao_path: Option<PathBuf>,
 }
 
 struct GpuMesh {
@@ -139,13 +140,15 @@ impl Renderer {
             }],
         });
 
+        // Layout Baru: 4 Textures + 1 Sampler (binding 4)
         let material_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material_bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
 
@@ -164,8 +167,7 @@ impl Renderer {
             label: Some("pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: "vs_main",
+                module: &shader, entry_point: "vs_main",
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -178,41 +180,28 @@ impl Renderer {
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: "fs_main",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                module: &shader, entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL })],
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
+                format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(), bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
+            multisample: wgpu::MultisampleState::default(), multiview: None, cache: None,
         });
 
-        // --- SETUP PIPELINE GRID (BARU) ---
+        // Grid Pipeline Setup
         let grid_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("grid_pipeline_layout"),
-            bind_group_layouts: &[&camera_bgl],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[&camera_bgl], push_constant_ranges: &[],
         });
 
         let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("grid_pipeline"),
-            layout: Some(&grid_pipeline_layout),
+            label: Some("grid_pipeline"), layout: Some(&grid_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: "vs_grid",
+                module: &shader, entry_point: "vs_grid",
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<GridVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -224,41 +213,25 @@ impl Renderer {
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: "fs_grid",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                module: &shader, entry_point: "fs_grid",
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                ..Default::default()
-            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
+                format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(), bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
+            multisample: wgpu::MultisampleState::default(), multiview: None, cache: None,
         });
 
         let mut grid_vertices = Vec::new();
-        let limit = 50; // Ukuran grid 50x50 unit
+        let limit = 50;
         for i in -limit..=limit {
             let f = i as f32;
-            // Garis X (Merah kalau Z=0, Abu-abu kalau bukan)
             let color_x = if i == 0 { [0.8, 0.2, 0.2, 1.0] } else { [0.3, 0.3, 0.3, 0.6] };
             grid_vertices.push(GridVertex { pos: [-50.0, 0.0, f], color: color_x });
             grid_vertices.push(GridVertex { pos: [50.0, 0.0, f], color: color_x });
-
-            // Garis Z (Biru kalau X=0, Abu-abu kalau bukan)
             let color_z = if i == 0 { [0.2, 0.2, 0.8, 1.0] } else { [0.3, 0.3, 0.3, 0.6] };
             grid_vertices.push(GridVertex { pos: [f, 0.0, -50.0], color: color_z });
             grid_vertices.push(GridVertex { pos: [f, 0.0, 50.0], color: color_z });
@@ -266,11 +239,8 @@ impl Renderer {
 
         let grid_vertex_count = grid_vertices.len() as u32;
         let grid_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("grid_vb"),
-            contents: bytemuck::cast_slice(&grid_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            label: Some("grid_vb"), contents: bytemuck::cast_slice(&grid_vertices), usage: wgpu::BufferUsages::VERTEX,
         });
-        // ----------------------------------
 
         let (depth_texture, depth_view) = create_depth(&device, config.width, config.height);
 
@@ -307,21 +277,25 @@ impl Renderer {
                 _ => flat_normal_texture(&self.device, &self.queue),
             };
             let (rough_view, sampler) = default_roughness_texture(&self.device, &self.queue);
+            let (ao_view, _) = match &mat.ao_path {
+                Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_ao_texture(&self.device, &self.queue)),
+                _ => default_ao_texture(&self.device, &self.queue),
+            };
 
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("material_bg"),
-                layout: &self.material_bgl,
+                label: Some("material_bg"), layout: &self.material_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&base_view) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&normal_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&rough_view) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
                 ],
             });
 
             self.materials.push(GpuMaterial {
                 name: mat.name.clone(), bind_group,
-                base_color_path: mat.diffuse_path.clone(), normal_path: mat.normal_path.clone(), roughness_path: None,
+                base_color_path: mat.diffuse_path.clone(), normal_path: mat.normal_path.clone(), roughness_path: None, ao_path: mat.ao_path.clone(),
             });
         }
 
@@ -343,36 +317,33 @@ impl Renderer {
         let is_normal = slot == 1;
         if let Ok((new_view, new_sampler)) = load_texture(&self.device, &self.queue, path, is_normal) {
             if let Some(mat) = self.materials.get_mut(material_index) {
-                let (base_view, normal_view, rough_view) = if slot == 0 {
-                    let (n_view, _) = match &mat.normal_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)),
-                        _ => flat_normal_texture(&self.device, &self.queue)
-                    };
-                    let (r_view, _) = match &mat.roughness_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)),
-                        _ => default_roughness_texture(&self.device, &self.queue)
-                    };
-                    (new_view, n_view, r_view)
-                } else if slot == 1 {
-                    let (b_view, _) = match &mat.base_color_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)),
-                        _ => white_texture(&self.device, &self.queue)
-                    };
-                    let (r_view, _) = match &mat.roughness_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)),
-                        _ => default_roughness_texture(&self.device, &self.queue)
-                    };
-                    (b_view, new_view, r_view)
-                } else {
-                    let (b_view, _) = match &mat.base_color_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)),
-                        _ => white_texture(&self.device, &self.queue)
-                    };
-                    let (n_view, _) = match &mat.normal_path {
-                        Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)),
-                        _ => flat_normal_texture(&self.device, &self.queue)
-                    };
-                    (b_view, n_view, new_view)
+                
+                // Kita rakit semua view berdasarkan slot yang mau diganti
+                let (base_view, normal_view, rough_view, ao_view) = match slot {
+                    0 => {
+                        let (n, _) = match &mat.normal_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)), _ => flat_normal_texture(&self.device, &self.queue) };
+                        let (r, _) = match &mat.roughness_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)), _ => default_roughness_texture(&self.device, &self.queue) };
+                        let (a, _) = match &mat.ao_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_ao_texture(&self.device, &self.queue)), _ => default_ao_texture(&self.device, &self.queue) };
+                        (new_view, n, r, a)
+                    }
+                    1 => {
+                        let (b, _) = match &mat.base_color_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)), _ => white_texture(&self.device, &self.queue) };
+                        let (r, _) = match &mat.roughness_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)), _ => default_roughness_texture(&self.device, &self.queue) };
+                        let (a, _) = match &mat.ao_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_ao_texture(&self.device, &self.queue)), _ => default_ao_texture(&self.device, &self.queue) };
+                        (b, new_view, r, a)
+                    }
+                    2 => {
+                        let (b, _) = match &mat.base_color_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)), _ => white_texture(&self.device, &self.queue) };
+                        let (n, _) = match &mat.normal_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)), _ => flat_normal_texture(&self.device, &self.queue) };
+                        let (a, _) = match &mat.ao_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_ao_texture(&self.device, &self.queue)), _ => default_ao_texture(&self.device, &self.queue) };
+                        (b, n, new_view, a)
+                    }
+                    _ => { // Slot 3 (AO)
+                        let (b, _) = match &mat.base_color_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)), _ => white_texture(&self.device, &self.queue) };
+                        let (n, _) = match &mat.normal_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)), _ => flat_normal_texture(&self.device, &self.queue) };
+                        let (r, _) = match &mat.roughness_path { Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)), _ => default_roughness_texture(&self.device, &self.queue) };
+                        (b, n, r, new_view)
+                    }
                 };
 
                 mat.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -381,23 +352,32 @@ impl Renderer {
                         wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&base_view) },
                         wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&normal_view) },
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&rough_view) },
-                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&new_sampler) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&new_sampler) },
                     ],
                 });
-                match slot { 0 => mat.base_color_path = Some(path.to_path_buf()), 1 => mat.normal_path = Some(path.to_path_buf()), 2 => mat.roughness_path = Some(path.to_path_buf()), _ => {} }
+                
+                match slot { 
+                    0 => mat.base_color_path = Some(path.to_path_buf()), 
+                    1 => mat.normal_path = Some(path.to_path_buf()), 
+                    2 => mat.roughness_path = Some(path.to_path_buf()), 
+                    3 => mat.ao_path = Some(path.to_path_buf()), 
+                    _ => {} 
+                }
             }
         }
     }
 
-    pub fn get_texture_paths(&self) -> Vec<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)> {
-        self.materials.iter().map(|m| (m.base_color_path.clone(), m.normal_path.clone(), m.roughness_path.clone())).collect()
+    pub fn get_texture_paths(&self) -> Vec<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)> {
+        self.materials.iter().map(|m| (m.base_color_path.clone(), m.normal_path.clone(), m.roughness_path.clone(), m.ao_path.clone())).collect()
     }
 
-    pub fn apply_texture_paths(&mut self, paths: &[(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)]) {
-        for (i, (base, norm, rough)) in paths.iter().enumerate() {
+    pub fn apply_texture_paths(&mut self, paths: &[(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)]) {
+        for (i, (base, norm, rough, ao)) in paths.iter().enumerate() {
             if let Some(p) = base { if p.exists() { self.update_texture_slot(i, 0, p); } }
             if let Some(p) = norm { if p.exists() { self.update_texture_slot(i, 1, p); } }
             if let Some(p) = rough { if p.exists() { self.update_texture_slot(i, 2, p); } }
+            if let Some(p) = ao { if p.exists() { self.update_texture_slot(i, 3, p); } }
         }
     }
 
@@ -407,11 +387,7 @@ impl Renderer {
         textures_delta: egui::TexturesDelta,
         egui_ctx: &egui::Context,
     ) -> Result<(), wgpu::SurfaceError> {
-        let uniform = CameraUniform {
-            view_proj: state.camera.view_proj().into(),
-            camera_pos: state.camera.eye().into(),
-            _padding: 0.0,
-        };
+        let uniform = CameraUniform { view_proj: state.camera.view_proj().into(), camera_pos: state.camera.eye().into(), _padding: 0.0 };
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[uniform]));
 
         let output = self.surface.get_current_texture()?;
@@ -423,10 +399,7 @@ impl Renderer {
                 label: Some("main_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view, resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.05, g: 0.06, b: 0.08, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.05, g: 0.06, b: 0.08, a: 1.0 }), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
@@ -436,7 +409,6 @@ impl Renderer {
                 timestamp_writes: None, occlusion_query_set: None,
             });
 
-            // Gambar Model 3D
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             for mesh in &self.meshes {
@@ -448,20 +420,14 @@ impl Renderer {
                 }
             }
 
-            // Gambar Grid Lantai
             pass.set_pipeline(&self.grid_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_vertex_buffer(0, self.grid_vertex_buffer.slice(..));
             pass.draw(0..self.grid_vertex_count, 0..1);
         }
 
-        let screen_descriptor = ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point: egui_ctx.pixels_per_point(),
-        };
-        for (id, image_delta) in &textures_delta.set {
-            self.egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
-        }
+        let screen_descriptor = ScreenDescriptor { size_in_pixels: [self.config.width, self.config.height], pixels_per_point: egui_ctx.pixels_per_point() };
+        for (id, image_delta) in &textures_delta.set { self.egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta); }
         let paint_jobs = egui_ctx.tessellate(shapes, egui_ctx.pixels_per_point());
         self.egui_renderer.update_buffers(&self.device, &self.queue, &mut encoder, &paint_jobs, &screen_descriptor);
 
@@ -478,9 +444,7 @@ impl Renderer {
             self.egui_renderer.render(&mut pass_static, &paint_jobs, &screen_descriptor);
         }
 
-        for id in &textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
+        for id in &textures_delta.free { self.egui_renderer.free_texture(id); }
 
         self.queue.submit(Some(encoder.finish()));
         output.present();
@@ -490,8 +454,7 @@ impl Renderer {
 
 fn create_depth(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("depth"),
-        size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+        label: Some("depth"), size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
     });
@@ -507,16 +470,13 @@ fn load_texture(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, is_norm
     let format = if is_normal { wgpu::TextureFormat::Rgba8Unorm } else { wgpu::TextureFormat::Rgba8UnormSrgb };
 
     let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("tex"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-        format,
+        label: Some("tex"), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
     });
     queue.write_texture(
         wgpu::ImageCopyTexture { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-        img.as_raw(),
-        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+        img.as_raw(), wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
 
@@ -554,5 +514,10 @@ fn flat_normal_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Tex
 }
 
 fn default_roughness_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
+    make_1x1_texture(device, queue, [255, 255, 255, 255], false)
+}
+
+fn default_ao_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
+    // Putih artinya tidak ada bayangan (AO = 1.0)
     make_1x1_texture(device, queue, [255, 255, 255, 255], false)
 }

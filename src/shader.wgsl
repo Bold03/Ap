@@ -7,10 +7,12 @@ struct Camera {
 @group(0) @binding(0)
 var<uniform> camera: Camera;
 
+// Group 1: Material Textures (Sekarang ada 4)
 @group(1) @binding(0) var t_base: texture_2d<f32>;
 @group(1) @binding(1) var t_normal: texture_2d<f32>;
 @group(1) @binding(2) var t_roughness: texture_2d<f32>;
-@group(1) @binding(3) var s_sampler: sampler;
+@group(1) @binding(3) var t_ao: texture_2d<f32>;
+@group(1) @binding(4) var s_sampler: sampler;
 
 // --- MODEL SHADER ---
 struct VsIn {
@@ -58,25 +60,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let N = normalize(TBN * (normal_sample * 2.0 - 1.0));
 
     let roughness = textureSample(t_roughness, s_sampler, in.uv).r;
+    let ao = textureSample(t_ao, s_sampler, in.uv).r; // Sample AO
     
     let L = normalize(vec3<f32>(0.5, 1.0, 0.3));
     let V = normalize(camera.camera_pos - in.world_pos);
     let H = normalize(L + V);
 
     let albedo = textureSample(t_base, s_sampler, in.uv).rgb;
-    let ambient = 0.15;
-    let NdotL = max(dot(N, L), 0.0);
+    
+    // Ambient Occlusion menggelapkan cahaya ambient & diffuse
+    let ambient = 0.15 * ao;
+    let NdotL = max(dot(N, L), 0.0) * ao;
 
     let shininess = mix(128.0, 2.0, roughness);
     let specular_strength = (1.0 - roughness) * 0.8;
     let NdotH = max(dot(N, H), 0.0);
+    // Specular biasanya tidak terlalu terpengaruh AO, biarkan tetap
     let specular = vec3<f32>(1.0, 1.0, 1.0) * specular_strength * pow(NdotH, shininess);
 
     let final_color = (albedo * (ambient + NdotL)) + specular;
     return vec4<f32>(final_color, 1.0);
 }
 
-// --- GRID SHADER (BARU) ---
+// --- GRID SHADER ---
 struct GridIn {
     @location(0) pos: vec3<f32>,
     @location(1) color: vec4<f32>,

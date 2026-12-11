@@ -17,7 +17,8 @@ pub struct MeshData {
 pub struct MaterialData {
     pub name: String,
     pub diffuse_path: Option<PathBuf>,
-    pub normal_path: Option<PathBuf>, // <--- BARU
+    pub normal_path: Option<PathBuf>,
+    pub ao_path: Option<PathBuf>, // <--- BARU
 }
 
 pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String> {
@@ -45,11 +46,16 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
                 let candidate = base_dir.join(p);
                 if candidate.exists() { candidate } else { PathBuf::from(p) }
             });
+            let ao = m.ambient_texture.as_ref().map(|p| {
+                let candidate = base_dir.join(p);
+                if candidate.exists() { candidate } else { PathBuf::from(p) }
+            });
 
             material_datas.push(MaterialData {
                 name: m.name,
                 diffuse_path: diffuse,
                 normal_path: normal,
+                ao_path: ao,
             });
         }
     }
@@ -58,6 +64,7 @@ pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String
             name: "default".into(),
             diffuse_path: None,
             normal_path: None,
+            ao_path: None,
         });
     }
 

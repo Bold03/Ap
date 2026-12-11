@@ -8,17 +8,19 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
+#[derive(Clone)] // <--- TAMBAHAN
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub material_index: usize,
 }
 
+#[derive(Clone)] // <--- TAMBAHAN
 pub struct MaterialData {
     pub name: String,
     pub diffuse_path: Option<PathBuf>,
     pub normal_path: Option<PathBuf>,
-    pub ao_path: Option<PathBuf>, // <--- BARU
+    pub ao_path: Option<PathBuf>,
 }
 
 pub fn load_obj(path: &str) -> Result<(Vec<MeshData>, Vec<MaterialData>), String> {

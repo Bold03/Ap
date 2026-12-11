@@ -1,5 +1,6 @@
 use cgmath::{Deg, Matrix4, Point3, Vector3, InnerSpace};
 use std::path::PathBuf;
+use crate::obj_loader::{MeshData, MaterialData}; // <--- Import data dari loader
 
 pub struct OrbitCamera {
     pub target: Point3<f32>,
@@ -16,13 +17,7 @@ impl OrbitCamera {
     pub fn new() -> Self {
         Self {
             target: Point3::new(0.0, 0.0, 0.0),
-            distance: 5.0,
-            yaw: 0.0,
-            pitch: -0.3,
-            aspect: 16.0 / 9.0,
-            fov_deg: 45.0,
-            znear: 0.05,
-            zfar: 500.0,
+            distance: 5.0, yaw: 0.0, pitch: -0.3, aspect: 16.0 / 9.0, fov_deg: 45.0, znear: 0.05, zfar: 500.0,
         }
     }
 
@@ -35,9 +30,7 @@ impl OrbitCamera {
         let forward = (self.target - self.eye()).normalize();
         let right = forward.cross(Vector3::unit_y()).normalize();
         let up = right.cross(forward).normalize();
-        
         let pan_speed = self.distance * 0.0015; 
-        
         self.target -= right * (dx * pan_speed);
         self.target += up * (dy * pan_speed);
     }
@@ -74,7 +67,8 @@ pub struct AppState {
     pub drag_mode: DragMode,
     pub last_mouse: (f64, f64),
     pub model_path: Option<PathBuf>,
-    pub selected_material: Option<usize>, // <--- TAMBAHAN UNTUK DRAG & DROP
+    pub selected_material: Option<usize>,
+    pub current_model: Option<(Vec<MeshData>, Vec<MaterialData>)>, // <--- BARU: Simpan data CPU
 }
 
 impl AppState {
@@ -85,6 +79,7 @@ impl AppState {
             last_mouse: (0.0, 0.0),
             model_path: None,
             selected_material: None,
+            current_model: None,
         }
     }
 }

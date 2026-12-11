@@ -53,7 +53,7 @@ pub struct Renderer {
 
     camera_buffer: wgpu::Buffer,
     camera_bgl: wgpu::BindGroupLayout,
-    camera_bind_group: wgpu::BindGroup, // Ini sekarang berisi Camera + EnvMap
+    camera_bind_group: wgpu::BindGroup,
     material_bgl: wgpu::BindGroupLayout,
 
     pub meshes: Vec<GpuMesh>,
@@ -118,7 +118,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        // Group 0 sekarang isinya Camera + Env Map (Tekstur & Sampler)
         let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera_bgl"),
             entries: &[
@@ -261,7 +260,7 @@ impl Renderer {
     }
 
     pub fn load_environment(&mut self, path: &Path) {
-        if let Ok((view, sampler)) = load_texture(&self.device, &self.queue, path, false) { // false = pakai SRGB
+        if let Ok((view, sampler)) = load_texture(&self.device, &self.queue, path, false) {
             self.camera_bind_group = create_camera_bg(&self.device, &self.camera_bgl, &self.camera_buffer, &view, &sampler);
             log::info!("Environment map updated with {:?}", path);
         } else {
@@ -372,6 +371,47 @@ impl Renderer {
         }
     }
 
+    // --- FUNGSI BARU UNTUK HAPUS TEKSTUR ---
+    pub fn clear_texture_slot(&mut self, material_index: usize, slot: usize) {
+        if let Some(mat) = self.materials.get_mut(material_index) {
+            match slot {
+                0 => mat.base_color_path = None,
+                1 => mat.normal_path = None,
+                2 => mat.roughness_path = None,
+                3 => mat.ao_path = None,
+                _ => {}
+            }
+
+            let (base_view, _) = match &mat.base_color_path {
+                Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| white_texture(&self.device, &self.queue)),
+                _ => white_texture(&self.device, &self.queue),
+            };
+            let (normal_view, _) = match &mat.normal_path {
+                Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, true).unwrap_or_else(|_| flat_normal_texture(&self.device, &self.queue)),
+                _ => flat_normal_texture(&self.device, &self.queue),
+            };
+            let (rough_view, sampler) = match &mat.roughness_path {
+                Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_roughness_texture(&self.device, &self.queue)),
+                _ => default_roughness_texture(&self.device, &self.queue),
+            };
+            let (ao_view, _) = match &mat.ao_path {
+                Some(p) if p.exists() => load_texture(&self.device, &self.queue, p, false).unwrap_or_else(|_| default_ao_texture(&self.device, &self.queue)),
+                _ => default_ao_texture(&self.device, &self.queue),
+            };
+
+            mat.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("material_bg"), layout: &self.material_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&base_view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&normal_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&rough_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
+                ],
+            });
+        }
+    }
+
     pub fn get_texture_paths(&self) -> Vec<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)> {
         self.materials.iter().map(|m| (m.base_color_path.clone(), m.normal_path.clone(), m.roughness_path.clone(), m.ao_path.clone())).collect()
     }
@@ -414,7 +454,7 @@ impl Renderer {
             });
 
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]); // Camera + EnvMap
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
             for mesh in &self.meshes {
                 if let Some(mat) = self.materials.get(mesh.material_index) {
                     pass.set_bind_group(1, &mat.bind_group, &[]);
@@ -456,7 +496,6 @@ impl Renderer {
     }
 }
 
-// Fungsi helper untuk bikin bind group baru (Camera + EnvMap)
 fn create_camera_bg(
     device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buf: &wgpu::Buffer, env_view: &wgpu::TextureView, env_sampler: &wgpu::Sampler
 ) -> wgpu::BindGroup {
@@ -501,7 +540,7 @@ fn load_texture(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, is_norm
     let view = tex.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::FilterMode::Linear,
-        address_mode_u: wgpu::AddressMode::ClampToEdge, // Penting untuk Env Map biar ga ada garis sambung
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
     });
     Ok((view, sampler))
@@ -541,6 +580,5 @@ fn default_ao_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Text
 }
 
 fn default_env_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
-    // Abu-abu terang sebagai default env map
     make_1x1_texture(device, queue, [200, 200, 200, 255], false)
 }
